@@ -1,0 +1,11 @@
+# Project-specific ignores
+appsettings.Development.json
+
+# Build outputs
+bin/
+obj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo

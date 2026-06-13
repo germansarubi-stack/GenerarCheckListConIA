@@ -1,0 +1,744 @@
+@page "/"
+@using CrearCheckListConIA1.Models
+@using CrearCheckListConIA1.Services
+@inject ChecklistRepository Repo
+@inject PdfService PdfService
+@inject IJSRuntime JS
+@rendermode InteractiveServer
+
+<div class="ubi-layout">
+
+    <!-- ══ NAVBAR ══════════════════════════════════════════ -->
+    <nav class="ubi-nav">
+        <div class="nav-container">
+            <a href="/" class="brand" @onclick="() => { viendoHistorial = false; miChecklist = null; }">
+                <div class="brand-icon">
+                    <span class="material-symbols-outlined">security</span>
+                </div>
+                <div class="brand-text">
+                    <span class="brand-name">Ubicuo</span>
+                    <span class="brand-sub">Edificio Seguro</span>
+                </div>
+            </a>
+
+            <div class="nav-links">
+                <a href="#" class="nav-link @(!viendoHistorial ? "active" : "")"
+                   @onclick="() => { viendoHistorial = false; miChecklist = null; }">
+                    <span class="material-symbols-outlined">dashboard</span>
+                    Panel de Control
+                </a>
+                <a href="#" class="nav-link @(viendoHistorial ? "active" : "")"
+                   @onclick="CargarHistorial">
+                    <span class="material-symbols-outlined">manage_search</span>
+                    Historial
+                    @if (Repo.ObtenerTodos().Count > 0)
+                    {
+                        <span class="nav-badge">@Repo.ObtenerTodos().Count</span>
+                    }
+                </a>
+                <div class="user-chip">
+                    <div class="user-avatar">G</div>
+                    <span class="user-name">Gonzalez Guido</span>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- ══ MAIN ════════════════════════════════════════════ -->
+    <main class="ubi-main @(mostrarChat ? "is-blurred" : "")">
+        <div class="main-content">
+
+            @if (viendoHistorial)
+            {
+                <!-- ════ HISTORIAL DE AUDITORÍAS ════ -->
+                <div class="hist-page">
+
+                    <!-- Cabecera del historial -->
+                    <div class="hist-header">
+                        <div class="hist-header-left">
+                            <h2 class="hist-title">
+                                <span class="material-symbols-outlined">manage_search</span>
+                                Historial de Auditorías
+                            </h2>
+                            <p class="hist-subtitle">
+                                @Repo.ObtenerTodos().Count auditoría(s) guardada(s) · Protocolos CPIC v2024
+                            </p>
+                        </div>
+
+                        @if (Repo.ObtenerTodos().Count > 0)
+                        {
+                            <button class="btn-pdf-all" @onclick="DescargarTodasPDF" disabled="@estaDescargandoTodas">
+                                <span class="material-symbols-outlined">@(estaDescargandoTodas ? "downloading" : "picture_as_pdf")</span>
+                                @(estaDescargandoTodas ? "Generando PDF..." : "Descargar todas en PDF")
+                            </button>
+                        }
+                    </div>
+
+                    @if (!Repo.ObtenerTodos().Any())
+                    {
+                        <!-- Estado vacío -->
+                        <div class="hist-empty">
+                            <span class="material-symbols-outlined hist-empty-icon">inbox</span>
+                            <h3>Sin auditorías guardadas</h3>
+                            <p>Generá una nueva auditoría con UBIA y guardala para verla aquí.</p>
+                            <button class="btn-hero-sm" @onclick="() => viendoHistorial = false">
+                                <span class="material-symbols-outlined">auto_awesome</span>
+                                Iniciar nueva auditoría
+                            </button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="hist-list">
+                            @foreach (var audit in Repo.ObtenerTodos())
+                            {
+                                var progreso  = CalcularProgreso(audit.Data);
+                                var totalItem = audit.Data.Items.Count(i => i.Aplica);
+                                var cumpleN   = audit.Data.Items.Count(i => i.Aplica && i.Estado == "Cumple");
+                                var criticos  = audit.Data.Items.Count(i =>
+                                    i.Prioridad.Equals("Crítica", StringComparison.OrdinalIgnoreCase));
+
+                                <div class="hist-card">
+
+                                    <!-- Barra lateral de color según progreso -->
+                                    <div class="hist-card-accent" style="background:@ColorBarra(progreso)"></div>
+
+                                    <!-- Cuerpo de la card -->
+                                    <div class="hist-card-body">
+
+                                        <div class="hist-card-top">
+                                            <div class="hist-card-info">
+                                                <h3 class="hist-card-title">@audit.Data.Titulo</h3>
+                                                <div class="hist-card-meta">
+                                                    <span class="meta-pill">
+                                                        <span class="material-symbols-outlined">calendar_today</span>
+                                                        @audit.FechaCreacion.ToString("dd/MM/yyyy HH:mm")
+                                                    </span>
+                                                    <span class="meta-pill">
+                                                        <span class="material-symbols-outlined">format_list_numbered</span>
+                                                        @totalItem ítems
+                                                    </span>
+                                                    @if (criticos > 0)
+                                                    {
+                                                        <span class="meta-pill meta-critico">
+                                                            <span class="material-symbols-outlined">warning</span>
+                                                            @criticos crítico(s)
+                                                        </span>
+                                                    }
+                                                </div>
+                                            </div>
+
+                                            <!-- Acciones -->
+                                            <div class="hist-card-actions">
+                                                <button class="btn-ver" @onclick="() => VerDetalle(audit)">
+                                                    <span class="material-symbols-outlined">open_in_full</span>
+                                                    Ver detalle
+                                                </button>
+                                                <button class="btn-pdf-item"
+                                                        @onclick="() => DescargarPDFItem(audit)"
+                                                        disabled="@(descargandoId == audit.Id)">
+                                                    <span class="material-symbols-outlined">
+                                                        @(descargandoId == audit.Id ? "downloading" : "picture_as_pdf")
+                                                    </span>
+                                                    PDF
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Progreso -->
+                                        <div class="hist-progress">
+                                            <div class="hist-prog-labels">
+                                                <span>Cumplimiento verificado</span>
+                                                <span style="font-weight:800; color:@ColorBarra(progreso)">@progreso%</span>
+                                            </div>
+                                            <div class="hist-prog-track">
+                                                <div class="hist-prog-fill"
+                                                     style="width:@progreso%; background:@ColorBarra(progreso)">
+                                                </div>
+                                            </div>
+                                            <div class="hist-prog-detail">
+                                                <span class="det-chip det-cumple">✓ @cumpleN cumple</span>
+                                                <span class="det-chip det-pend">○ @(totalItem - cumpleN) pendiente(s)</span>
+                                            </div>
+                                        </div>
+
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                </div>
+            }
+            else if (miChecklist == null)
+            {
+                <!-- ════ HERO ════ -->
+                <div class="hero-section">
+                    <div class="hero-dec hero-dec-1"></div>
+                    <div class="hero-dec hero-dec-2"></div>
+
+                    <div class="hero-content">
+                        <div class="hero-icon-wrap">
+                            <span class="material-symbols-outlined hero-icon">domain_verification</span>
+                            <div class="hero-icon-ring"></div>
+                        </div>
+
+                        <div class="hero-badge">
+                            <span class="material-symbols-outlined">verified</span>
+                            Protocolos CPIC v2024
+                        </div>
+
+                        <h1 class="hero-title">
+                            Gestión de <span class="hero-highlight">Edificio Seguro</span>
+                        </h1>
+
+                        <p class="hero-subtitle">
+                            Optimice la seguridad edilicia con auditorías inteligentes
+                            basadas estrictamente en los protocolos técnicos del CPIC.
+                        </p>
+
+                        <button class="btn-hero" @onclick="() => mostrarChat = true">
+                            <span class="material-symbols-outlined">auto_awesome</span>
+                            Iniciar Asesoría con UBIA
+                        </button>
+
+                        <div class="hero-stats">
+                            <div class="stat-item">
+                                <span class="stat-number">9</span>
+                                <span class="stat-label">Protocolos</span>
+                            </div>
+                            <div class="stat-divider"></div>
+                            <div class="stat-item">
+                                <span class="stat-number">CPIC</span>
+                                <span class="stat-label">Normativa</span>
+                            </div>
+                            <div class="stat-divider"></div>
+                            <div class="stat-item">
+                                <span class="stat-number">IA</span>
+                                <span class="stat-label">Asistida</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <!-- ════ PLANTILLA DIGITAL DE INSPECCIÓN ════ -->
+                <div class="insp-page">
+
+                    <!-- Cabecera de la plantilla -->
+                    <div class="insp-doc-header">
+                        <div class="insp-doc-brand">
+                            <div class="insp-doc-logo">
+                                <span class="material-symbols-outlined">verified_user</span>
+                            </div>
+                            <div>
+                                <div class="insp-doc-org">UBICUO — Inspector Digital</div>
+                                <div class="insp-doc-sub">Auditoría Edificio Seguro · Protocolos CPIC v2024</div>
+                            </div>
+                        </div>
+                        <div class="insp-doc-meta">
+                            <div class="insp-meta-row">
+                                <span class="insp-meta-key">N° Informe</span>
+                                <span class="insp-meta-val">AUD-@DateTime.Now.ToString("yyyyMMdd-HHmm")</span>
+                            </div>
+                            <div class="insp-meta-row">
+                                <span class="insp-meta-key">Fecha</span>
+                                <span class="insp-meta-val">@DateTime.Now.ToString("dd/MM/yyyy")</span>
+                            </div>
+                            <div class="insp-meta-row">
+                                <span class="insp-meta-key">Estado</span>
+                                <span class="insp-meta-val insp-meta-badge">En curso</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Título y controles -->
+                    <div class="insp-controls">
+                        <div class="insp-controls-left">
+                            <button class="btn-back" @onclick="ReiniciarAuditoria">
+                                <span class="material-symbols-outlined">arrow_back_ios</span>
+                                Nueva Auditoría
+                            </button>
+                            <h2 class="insp-title">@miChecklist.Titulo</h2>
+                        </div>
+                        <div class="insp-controls-right">
+                            <button class="btn-save" @onclick="GuardarChecklist" disabled="@estaGuardando">
+                                <span class="material-symbols-outlined">@(estaGuardando ? "sync" : "cloud_upload")</span>
+                                @(estaGuardando ? "Guardando..." : "Guardar")
+                            </button>
+                            <button class="btn-pdf" @onclick="DescargarPDF" disabled="@estaDescargando">
+                                <span class="material-symbols-outlined">@(estaDescargando ? "downloading" : "picture_as_pdf")</span>
+                                @(estaDescargando ? "Generando..." : "Exportar PDF")
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Barra de progreso interactiva -->
+                    <div class="insp-progress-panel">
+                        <div class="insp-prog-stats">
+                            <div class="prog-kpi">
+                                <span class="prog-kpi-num" style="color:#0E8FA8">@TotalItems</span>
+                                <span class="prog-kpi-label">Total</span>
+                            </div>
+                            <div class="prog-kpi-sep"></div>
+                            <div class="prog-kpi">
+                                <span class="prog-kpi-num" style="color:#15803D">@TotalCumple</span>
+                                <span class="prog-kpi-label">Cumple</span>
+                            </div>
+                            <div class="prog-kpi-sep"></div>
+                            <div class="prog-kpi">
+                                <span class="prog-kpi-num" style="color:#D97706">@TotalNoCumple</span>
+                                <span class="prog-kpi-label">No cumple</span>
+                            </div>
+                            <div class="prog-kpi-sep"></div>
+                            <div class="prog-kpi">
+                                <span class="prog-kpi-num" style="color:#3D6878">@(TotalItems - TotalCumple - TotalNoCumple)</span>
+                                <span class="prog-kpi-label">N/A</span>
+                            </div>
+                            <div class="prog-kpi-sep"></div>
+                            <div class="prog-kpi">
+                                <span class="prog-kpi-num" style="color:@ColorProgreso">@Progreso%</span>
+                                <span class="prog-kpi-label">Cumplimiento</span>
+                            </div>
+                        </div>
+                        <div class="insp-prog-bar-wrap">
+                            <div class="insp-prog-track">
+                                <div class="insp-prog-fill" style="width:@Progreso%; background:@ColorProgreso"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ── TABLA DE INSPECCIÓN ── -->
+                    <div class="insp-table-wrap">
+
+                        <!-- Encabezado de columnas -->
+                        <div class="insp-thead">
+                            <div class="insp-th insp-th-n">N°</div>
+                            <div class="insp-th insp-th-req">Requisito de Inspección</div>
+                            <div class="insp-th insp-th-ref">Referencia Legal</div>
+                            <div class="insp-th insp-th-prio">Prioridad</div>
+                            <div class="insp-th insp-th-chk">Cumple</div>
+                        </div>
+
+                        @{
+                            int nro = 0;
+                            var grupos = miChecklist.Items
+                                .Where(i => i.Aplica)
+                                .GroupBy(i => string.IsNullOrWhiteSpace(i.Protocolo) ? "General" : i.Protocolo)
+                                .ToList();
+                        }
+
+                        @foreach (var grupo in grupos)
+                        {
+                            <!-- Separador de protocolo -->
+                            <div class="insp-section-row">
+                                <span class="material-symbols-outlined">folder_special</span>
+                                <span class="insp-section-name">@grupo.Key</span>
+                                <span class="insp-section-count">@grupo.Count() ítem(s)</span>
+                            </div>
+
+                            @foreach (var item in grupo)
+                            {
+                                nro++;
+                                var prioClass = (item.Prioridad ?? "").ToLower() switch
+                                {
+                                    "crítica" or "critica" => "prio-critica",
+                                    "mayor"                => "prio-mayor",
+                                    _                      => "prio-menor"
+                                };
+                                var barClass = (item.Prioridad ?? "").ToLower() switch
+                                {
+                                    "crítica" or "critica" => "bar-critica",
+                                    "mayor"                => "bar-mayor",
+                                    _                      => "bar-menor"
+                                };
+
+                                <div class="insp-row @(item.Estado == "Cumple" ? "row-cumple" : "")">
+                                    <!-- N° + barra prioridad -->
+                                    <div class="insp-td insp-td-n">
+                                        <div class="item-num @barClass">@nro</div>
+                                    </div>
+
+                                    <!-- Requisito + tip + acción -->
+                                    <div class="insp-td insp-td-req">
+                                        <p class="item-req-text">@item.Requisito</p>
+                                        @if (!string.IsNullOrWhiteSpace(item.TipEducativo))
+                                        {
+                                            <div class="item-tip">
+                                                <span class="material-symbols-outlined">lightbulb</span>
+                                                <span>@item.TipEducativo</span>
+                                            </div>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(item.AccionSencilla))
+                                        {
+                                            <div class="item-accion">
+                                                <span class="material-symbols-outlined">task_alt</span>
+                                                <span>@item.AccionSencilla</span>
+                                            </div>
+                                        }
+                                    </div>
+
+                                    <!-- Referencia Legal -->
+                                    <div class="insp-td insp-td-ref">
+                                        <div class="item-ref">
+                                            <span class="material-symbols-outlined">gavel</span>
+                                            <span>@item.ReferenciaLegal</span>
+                                        </div>
+                                    </div>
+
+                                    <!-- Prioridad -->
+                                    <div class="insp-td insp-td-prio">
+                                        <span class="prio-chip @prioClass">
+                                            <span class="prio-dot"></span>
+                                            @item.Prioridad
+                                        </span>
+                                    </div>
+
+                                    <!-- 3 opciones de estado -->
+                                    <div class="insp-td insp-td-chk">
+                                        <div class="chk-group">
+                                            <label class="chk-label @(item.Estado == "Cumple" ? "chk-active" : "")">
+                                                <input type="radio"
+                                                       name="estado_@item.GetHashCode()"
+                                                       value="Cumple"
+                                                       @onchange="@((ChangeEventArgs e) => { item.Estado = e.Value?.ToString() ?? string.Empty; StateHasChanged(); })"
+                                                       checked="@(item.Estado == "Cumple")" />
+                                                <div class="chk-box">
+                                                    @if (item.Estado == "Cumple")
+                                                    {
+                                                        <span class="material-symbols-outlined chk-icon">check</span>
+                                                    }
+                                                </div>
+                                                <span class="chk-text">Cumple</span>
+                                            </label>
+                                            <label class="chk-label @(item.Estado == "NoCumple" ? "chk-active" : "")">
+                                                <input type="radio"
+                                                       name="estado_@item.GetHashCode()"
+                                                       value="NoCumple"
+                                                       @onchange="@((ChangeEventArgs e) => { item.Estado = e.Value?.ToString() ?? string.Empty; StateHasChanged(); })"
+                                                       checked="@(item.Estado == "NoCumple")" />
+                                                <div class="chk-box chk-box-no">
+                                                    @if (item.Estado == "NoCumple")
+                                                    {
+                                                        <span class="material-symbols-outlined chk-icon">close</span>
+                                                    }
+                                                </div>
+                                                <span class="chk-text">No cumple</span>
+                                            </label>
+                                            <label class="chk-label @(item.Estado == "NA" ? "chk-active" : "")">
+                                                <input type="radio"
+                                                       name="estado_@item.GetHashCode()"
+                                                       value="NA"
+                                                       @onchange="@((ChangeEventArgs e) => { item.Estado = e.Value?.ToString() ?? string.Empty; StateHasChanged(); })"
+                                                       checked="@(item.Estado == "NA")" />
+                                                <div class="chk-box chk-box-na">
+                                                    @if (item.Estado == "NA")
+                                                    {
+                                                        <span class="material-symbols-outlined chk-icon">help</span>
+                                                    }
+                                                </div>
+                                                <span class="chk-text">N/A</span>
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                </div>
+                            }
+                        }
+
+                        <!-- Fila de firma -->
+                        <div class="insp-firma-row">
+                            @if (!yaFirmado)
+                            {
+                                <button class="btn-firmar" @onclick="MostrarModalFirma">
+                                    <span class="material-symbols-outlined">edit_note</span>
+                                    Firmar Auditoría
+                                </button>
+                            }
+                            else if (miChecklist?.Firma != null)
+                            {
+                                <div class="firma-bloque firma-completada">
+                                    <div class="firma-info">
+                                        <div class="firma-nombre">@miChecklist.Firma.FirmadoPor</div>
+                                        <div class="firma-rol">@miChecklist.Firma.Rol</div>
+                                        <div class="firma-fecha">@miChecklist.Firma.FechaFirma.ToString("dd/MM/yyyy HH:mm")</div>
+                                    </div>
+                                    <div class="firma-visual">
+                                        <span class="material-symbols-outlined">done_all</span>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                    </div>
+                </div>
+            }
+
+        </div>
+    </main>
+
+    <!-- ══ OVERLAY + CHAT ══ -->
+    @if (mostrarChat)
+    {
+        <div class="chat-overlay" @onclick="() => mostrarChat = false"></div>
+        <UbicuoChat OnCerrar="() => mostrarChat = false" OnChecklistListo="HandleChecklist" />
+    }
+
+    <!-- ══ MODAL DE FIRMA ══ -->
+    @if (mostrarModalFirma && miChecklist != null)
+    {
+        <div class="firma-modal-overlay" @onclick="CerrarModalFirma"></div>
+        <div class="firma-modal">
+            <div class="firma-modal-header">
+                <h3>Firmar Auditoría</h3>
+                <button class="btn-close-modal" @onclick="CerrarModalFirma">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div class="firma-modal-body">
+                <div class="firma-form-group">
+                    <label>Nombre del Firmante</label>
+                    <input type="text" class="firma-input" @bind="nombreFirmante" disabled />
+                </div>
+                <div class="firma-form-group">
+                    <label>Cédula/DNI</label>
+                    <input type="text" class="firma-input" @bind="cedulaFirmante" disabled />
+                </div>
+                <div class="firma-form-group">
+                    <label>Rol que firma</label>
+                    <select class="firma-select" @onchange="ActualizarRolFirma">
+                        <option value="">Seleccione un rol...</option>
+                        @if (perfilActual?.Equals("Emprendedor", StringComparison.OrdinalIgnoreCase) == true)
+                        {
+                            <option value="Autoridad del Establecimiento">Autoridad del Establecimiento</option>
+                        }
+                        else
+                        {
+                            <option value="Auditor Responsable">Auditor Responsable</option>
+                        }
+                    </select>
+                </div>
+                <div class="firma-preview">
+                    <div class="firma-preview-label">Previsualización de firma</div>
+                    @if (!string.IsNullOrEmpty(rolFirmante))
+                    {
+                        <div class="firma-preview-box">
+                            <div class="firma-preview-name">@nombreFirmante</div>
+                            <div class="firma-preview-rol">@rolFirmante</div>
+                            <div class="firma-preview-date">@DateTime.Now.ToString("dd/MM/yyyy HH:mm")</div>
+                        </div>
+                    }
+                </div>
+            </div>
+            <div class="firma-modal-footer">
+                <button class="btn-cancel" @onclick="CerrarModalFirma">Cancelar</button>
+                <button class="btn-confirm" @onclick="ConfirmarFirma" disabled="@string.IsNullOrEmpty(rolFirmante)">
+                    <span class="material-symbols-outlined">check_circle</span>
+                    Confirmar Firma
+                </button>
+            </div>
+        </div>
+    }
+
+</div>
+
+@code {
+    private bool   viendoHistorial       = false;
+    private bool   mostrarChat           = false;
+    private bool   estaGuardando         = false;
+    private bool   estaDescargando       = false;
+    private bool   estaDescargandoTodas  = false;
+    private Guid?  descargandoId         = null;
+    private ChecklistResponse? miChecklist;
+    private string perfilActual          = "Senior"; // Será actualizado cuando se genere la checklist
+    private bool   mostrarModalFirma     = false;
+    private string nombreFirmante        = "Germán Sarubí";
+    private string cedulaFirmante        = "12.345.678";
+    private string rolFirmante           = "";
+    private bool   yaFirmado             = false;
+
+    // ── COMPUTED ────────────────────────────────────────────────────────
+    private List<ChecklistItem> ItemsAplicables =>
+        miChecklist?.Items.Where(i => i.Aplica).ToList() ?? new();
+
+    private int TotalItems  => ItemsAplicables.Count;
+    private int TotalCumple => ItemsAplicables.Count(i => i.Estado == "Cumple");
+    private int TotalNoCumple => ItemsAplicables.Count(i => i.Estado == "NoCumple");
+    private int TotalNA => ItemsAplicables.Count(i => i.Estado == "NA");
+    private int TotalEvaluables => TotalItems - TotalNA;
+
+    private int Progreso => TotalEvaluables == 0 ? 0
+        : (int)Math.Round((double)TotalCumple / TotalEvaluables * 100);
+
+    private string ColorProgreso => Progreso switch
+    {
+        >= 90 => "#15803D",
+        >= 70 => "#22C55E",
+        >= 40 => "#F59E0B",
+        _     => "#B91C1C"
+    };
+
+    private int CalcularProgreso(ChecklistResponse data)
+    {
+        var total = data.Items.Count(i => i.Aplica);
+        var na = data.Items.Count(i => i.Aplica && i.Estado == "NA");
+        var evaluables = total - na;
+        if (evaluables == 0) return 0;
+        var cumple = data.Items.Count(i => i.Aplica && i.Estado == "Cumple");
+        return (int)Math.Round((double)cumple / evaluables * 100);
+    }
+
+    private string ColorBarra(int pct) => pct switch
+    {
+        >= 90 => "#15803D",
+        >= 70 => "#22C55E",
+        >= 40 => "#F59E0B",
+        _     => "#B91C1C"
+    };
+
+    // ── NAVEGACIÓN ──────────────────────────────────────────────────────
+    private void CargarHistorial()
+    {
+        viendoHistorial = true;
+        miChecklist     = null;
+    }
+
+    private void VerDetalle(SavedChecklist audit)
+    {
+        miChecklist     = audit.Data;
+        viendoHistorial = false;
+    }
+
+    private void HandleChecklist(ChecklistResponse result)
+    {
+        miChecklist     = result;
+        perfilActual    = result.Perfil;
+        mostrarChat     = false;
+        viendoHistorial = false;
+        yaFirmado       = result.Firma != null;
+        StateHasChanged();
+    }
+
+    private void ReiniciarAuditoria() => miChecklist = null;
+
+    // ── GUARDAR ─────────────────────────────────────────────────────────
+    private async Task GuardarChecklist()
+    {
+        if (miChecklist == null || estaGuardando) return;
+        estaGuardando = true;
+
+        Repo.Guardar(new SavedChecklist
+        {
+            Rubro        = miChecklist.Titulo,
+            Localizacion = "Localización Determinada por IA",
+            Data         = miChecklist
+        });
+
+        await Task.Delay(700);
+        estaGuardando = false;
+        await JS.InvokeVoidAsync("alert", "✅ Auditoría guardada en el historial.");
+    }
+
+    // ── DESCARGAR PDF (auditoría activa) ────────────────────────────────
+    private async Task DescargarPDF()
+    {
+        if (miChecklist == null || estaDescargando) return;
+        estaDescargando = true;
+        try
+        {
+            var bytes  = PdfService.GenerarPdfProfesional(miChecklist);
+            var base64 = Convert.ToBase64String(bytes);
+            await JS.InvokeVoidAsync("downloadFile",
+                $"Auditoria_{DateTime.Now:yyyyMMdd_HHmm}.pdf", base64);
+        }
+        finally { estaDescargando = false; }
+    }
+
+    // ── DESCARGAR PDF (ítem del historial) ──────────────────────────────
+    private async Task DescargarPDFItem(SavedChecklist audit)
+    {
+        if (descargandoId.HasValue) return;
+        descargandoId = audit.Id;
+        try
+        {
+            var bytes  = PdfService.GenerarPdfProfesional(audit.Data);
+            var base64 = Convert.ToBase64String(bytes);
+            var nombre = audit.Data.Titulo
+                .Replace(" ", "_")
+                .Replace("/", "-")
+                .Replace("\\", "-");
+            await JS.InvokeVoidAsync("downloadFile",
+                $"Auditoria_{nombre}_{audit.FechaCreacion:yyyyMMdd}.pdf", base64);
+        }
+        finally { descargandoId = null; }
+    }
+
+    // ── DESCARGAR TODAS EN UN PDF ────────────────────────────────────────
+    private async Task DescargarTodasPDF()
+    {
+        var todas = Repo.ObtenerTodos();
+        if (!todas.Any() || estaDescargandoTodas) return;
+        estaDescargandoTodas = true;
+        try
+        {
+            var bytes  = PdfService.GenerarPdfTodas(todas);
+            var base64 = Convert.ToBase64String(bytes);
+            await JS.InvokeVoidAsync("downloadFile",
+                $"Historial_Auditorias_{DateTime.Now:yyyyMMdd}.pdf", base64);
+        }
+        finally { estaDescargandoTodas = false; }
+    }
+
+    // ── FIRMA DIGITAL ───────────────────────────────────────────────────────
+    private void MostrarModalFirma()
+    {
+        if (miChecklist == null) return;
+        mostrarModalFirma = true;
+        rolFirmante = "";
+    }
+
+    private void CerrarModalFirma()
+    {
+        mostrarModalFirma = false;
+        rolFirmante = "";
+    }
+
+    private void ActualizarRolFirma(ChangeEventArgs e)
+    {
+        rolFirmante = e.Value?.ToString() ?? "";
+    }
+
+    private void ConfirmarFirma()
+    {
+        if (miChecklist == null || string.IsNullOrEmpty(rolFirmante)) return;
+
+        // Generar firma ficticia (representación en texto)
+        var firmaBase64 = GenerarFirmaBase64();
+
+        // Actualizar el checklist con la firma
+        if (miChecklist.Firma == null)
+            miChecklist.Firma = new ChecklistSignature();
+
+        miChecklist.Firma.FirmadoPor = nombreFirmante;
+        miChecklist.Firma.Rol = rolFirmante;
+        miChecklist.Firma.FechaFirma = DateTime.Now;
+        miChecklist.Firma.FirmaBase64 = firmaBase64;
+
+        yaFirmado = true;
+        CerrarModalFirma();
+        StateHasChanged();
+        
+        // Opcionalmente guardar automáticamente
+    }
+
+    private string GenerarFirmaBase64()
+    {
+        // Firma ficticia usando datos del usuario: initials + fecha + hash
+        var initials = string.Concat(nombreFirmante.Split(' ').Select(w => w[0]));
+        var timestamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+        var hash = (nombreFirmante + cedulaFirmante + timestamp).GetHashCode().ToString("X");
+        var firmaText = $"{initials}\n{DateTime.Now:dd/MM/yyyy}\n{hash}";
+        return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(firmaText));
+    }
+}

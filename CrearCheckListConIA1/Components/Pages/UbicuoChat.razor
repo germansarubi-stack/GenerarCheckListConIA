@@ -1,0 +1,300 @@
+@using CrearCheckListConIA1.Models
+@using CrearCheckListConIA1.Services
+@inject ChecklistService ChecklistService
+@inject IJSRuntime JS
+@rendermode InteractiveServer
+
+<div class="chat-panel @(estaProcesando ? "is-loading" : "")">
+
+    <!-- ══ 1. CABECERA ══ -->
+    <div class="chat-header">
+        <div class="chat-header-info">
+            <div class="bot-avatar">
+                <span class="material-symbols-outlined">smart_toy</span>
+            </div>
+            <div class="bot-info">
+                <p class="bot-name">UBIA</p>
+                <div class="bot-status">
+                    <span class="status-dot"></span>
+                    Asesor Técnico · Online
+                </div>
+            </div>
+        </div>
+        <button class="btn-close-chat" @onclick="CerrarChat" title="Cerrar">
+            <span class="material-symbols-outlined">close</span>
+        </button>
+    </div>
+
+    <!-- ══ 2. CUERPO ══ -->
+    <div class="chat-body" id="chatWindow">
+
+        <div class="chat-date-pill">
+            <span>Hoy · @DateTime.Now.ToString("dd/MM/yyyy")</span>
+        </div>
+
+        @foreach (var msg in HistorialChat)
+        {
+            @if (msg.EsIA)
+            {
+                <div class="msg-row-ia">
+                    <div class="avatar-ia">
+                        <span class="material-symbols-outlined">smart_toy</span>
+                    </div>
+                    <div class="msg-col">
+                        <div class="bubble-ia">@msg.Texto</div>
+                        <span class="msg-time-ia">@msg.Timestamp.ToString("HH:mm")</span>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="msg-row-user">
+                    <div class="msg-col-user">
+                        <div class="bubble-user">@msg.Texto</div>
+                        <span class="msg-time-user">@msg.Timestamp.ToString("HH:mm")</span>
+                    </div>
+                </div>
+            }
+        }
+
+        @if (estaProcesando)
+        {
+            <div class="msg-row-ia">
+                <div class="avatar-ia">
+                    <span class="material-symbols-outlined">smart_toy</span>
+                </div>
+                <div class="msg-col">
+                    <div class="bubble-ia bubble-typing">
+                        <span class="dot"></span>
+                        <span class="dot"></span>
+                        <span class="dot"></span>
+                    </div>
+                </div>
+            </div>
+        }
+
+    </div>
+
+    <!-- ══ 3. PIE ══ -->
+    <div class="chat-footer">
+
+        @if (PasoActual >= 1 && PasoActual <= 5)
+        {
+            <div class="input-bar">
+                @* 
+                    FIX ENTER:
+                    · <input type="text"> nunca inserta salto de línea al presionar Enter
+                    · @oninput sincroniza la variable en cada tecla (no al perder foco)
+                    · @onkeydown intercepta Enter con inputUsuario ya actualizado
+                *@
+                <input type="text"
+                       class="msg-input"
+                       value="@inputUsuario"
+                       @oninput="@(e => inputUsuario = e.Value?.ToString() ?? string.Empty)"
+                       @onkeydown="HandleKeyDown"
+                       disabled="@estaProcesando"
+                       placeholder="Escriba y presione Enter para enviar..." />
+
+                <button class="btn-send"
+                        @onclick="SiguientePaso"
+                        disabled="@(estaProcesando || string.IsNullOrWhiteSpace(inputUsuario))">
+                    <span class="material-symbols-outlined">send</span>
+                </button>
+            </div>
+
+            <div class="input-hint">
+                <span class="material-symbols-outlined">keyboard_return</span>
+                Enter para enviar
+            </div>
+        }
+        else if (PasoActual == 6)
+        {
+            <button class="btn-generate" @onclick="GenerarChecklistFinal" disabled="@estaProcesando">
+                <span class="material-symbols-outlined">
+                    @(estaProcesando ? "data_exploration" : "analytics")
+                </span>
+                <span>@(estaProcesando ? "Analizando normativas CPIC..." : "Generar Auditoría · Edificio Seguro")</span>
+            </button>
+        }
+
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<ChecklistResponse> OnChecklistListo { get; set; }
+
+    private List<MensajeChat> HistorialChat = new()
+    {
+        new MensajeChat
+        {
+            Texto     = "⚠️ ADVERTENCIA IMPORTANTE\nEsta herramienta está diseñada SOLO para locales comerciales que cumplan:\n\n• Superficie: máximo 500 m²\n• Cantidad de empleados: máximo 20\n\nSi tu establecimiento supera estos límites, necesitarás una auditoría profesional completa.\n\n¿Tu local cumple con estos requisitos?",
+            EsIA      = true,
+            Timestamp = DateTime.Now
+        }
+    };
+
+    private string inputUsuario        = "";
+    private string rubro               = "";
+    private string descripcion         = "";
+    private string perfil              = "Senior";
+    private int    superficie          = 0;
+    private int    empleados           = 0;
+    private int    PasoActual          = 1;
+    private bool   estaProcesando      = false;
+
+    // @oninput ya sincronizó inputUsuario → Enter lo envía directamente
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !estaProcesando && !string.IsNullOrWhiteSpace(inputUsuario))
+            await SiguientePaso();
+    }
+
+    private async Task SiguientePaso()
+    {
+        if (string.IsNullOrWhiteSpace(inputUsuario) || estaProcesando) return;
+
+        var respuesta  = inputUsuario.Trim();
+        inputUsuario   = "";            // limpia el campo
+        estaProcesando = true;
+
+        HistorialChat.Add(new MensajeChat { Texto = respuesta, EsIA = false, Timestamp = DateTime.Now });
+        await ScrollToBottom();
+
+        await Task.Delay(1100);         // pausa para feedback visual de IA
+
+        switch (PasoActual)
+        {
+            case 1:
+                // Validar advertencia
+                if (respuesta.ToLower().StartsWith("sí") || respuesta.ToLower().StartsWith("si"))
+                {
+                    HistorialChat.Add(new MensajeChat
+                    {
+                        Texto     = "✅ Perfecto. Procedemos con la auditoría.\n\n¿Cuál es el rubro y ciudad del establecimiento?",
+                        EsIA      = true,
+                        Timestamp = DateTime.Now
+                    });
+                    PasoActual = 2;
+                }
+                else
+                {
+                    HistorialChat.Add(new MensajeChat
+                    {
+                        Texto     = "Entendido. Esta herramienta no es adecuada para tu caso. Te recomendamos contactar a un auditor profesional habilitado.",
+                        EsIA      = true,
+                        Timestamp = DateTime.Now
+                    });
+                    PasoActual = 99; // Fin sin generar
+                }
+                break;
+
+            case 2:
+                rubro = respuesta;
+                HistorialChat.Add(new MensajeChat
+                {
+                    Texto     = "Perfecto. ¿Cuál es la superficie total del edificio en m² y la dotación de empleados?",
+                    EsIA      = true,
+                    Timestamp = DateTime.Now
+                });
+                PasoActual = 3;
+                break;
+
+            case 3:
+                // Parsear superficie y empleados
+                var partes = respuesta.Split(new[] { ' ', ',', ';', '/' }, System.StringSplitOptions.RemoveEmptyEntries);
+                int.TryParse(partes.FirstOrDefault(), out superficie);
+                if (partes.Length > 1) int.TryParse(partes[1], out empleados);
+                
+                HistorialChat.Add(new MensajeChat
+                {
+                    Texto     = "Excelente. Ahora, ¿podrías describir brevemente el establecimiento? (ej: oficina de consultoría, tienda de ropa, consultorio médico, etc.)",
+                    EsIA      = true,
+                    Timestamp = DateTime.Now
+                });
+                PasoActual = 4;
+                break;
+
+            case 4:
+                descripcion = respuesta;
+                HistorialChat.Add(new MensajeChat
+                {
+                    Texto     = "¿Cuál es su perfil profesional?\nEsto ajusta el lenguaje técnico del informe:\n\n• Senior\n• Junior\n• Emprendedor",
+                    EsIA      = true,
+                    Timestamp = DateTime.Now
+                });
+                PasoActual = 5;
+                break;
+
+            case 5:
+                perfil = respuesta;
+                HistorialChat.Add(new MensajeChat
+                {
+                    Texto     = "✅ Datos procesados correctamente.\nEstamos listos para aplicar los 9 protocolos del CPIC. Presione el botón para generar la auditoría.",
+                    EsIA      = true,
+                    Timestamp = DateTime.Now
+                });
+                PasoActual = 6;
+                break;
+        }
+
+        estaProcesando = false;
+        await ScrollToBottom();
+    }
+
+    private async Task GenerarChecklistFinal()
+    {
+        estaProcesando = true;
+        StateHasChanged();
+
+        var (result, error) = await ChecklistService.GenerarChecklistChatAsync(
+            perfil, rubro, "Localización Auditoría", superficie, empleados, descripcion
+        );
+
+        if (result != null)
+        {
+            result.Perfil = perfil; // Asignar el perfil al resultado
+            HistorialChat.Add(new MensajeChat
+            {
+                Texto     = "✅ ¡Auditoría generada correctamente!\nPuede guardarla o exportarla en PDF desde el panel principal.",
+                EsIA      = true,
+                Timestamp = DateTime.Now
+            });
+            await ScrollToBottom();
+            await OnChecklistListo.InvokeAsync(result);
+        }
+        else
+        {
+            HistorialChat.Add(new MensajeChat
+            {
+                Texto     = $"⚠️ Inconveniente técnico:\n{error}\n\n¿Desea reintentar?",
+                EsIA      = true,
+                Timestamp = DateTime.Now
+            });
+        }
+
+        estaProcesando = false;
+        await ScrollToBottom();
+    }
+
+    private async Task ScrollToBottom()
+    {
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            await JS.InvokeVoidAsync("eval",
+                "setTimeout(function(){ var el=document.getElementById('chatWindow'); if(el) el.scrollTop=el.scrollHeight; }, 80);");
+        }
+        catch { }
+    }
+
+    private Task CerrarChat() => OnCerrar.InvokeAsync();
+
+    public class MensajeChat
+    {
+        public string   Texto     { get; set; } = "";
+        public bool     EsIA      { get; set; }
+        public DateTime Timestamp { get; set; } = DateTime.Now;
+    }
+}
